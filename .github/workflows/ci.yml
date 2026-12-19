@@ -1,0 +1,56 @@
+name: Koyak Kombat CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt pytest httpx
+      - name: Run backend unit, contract, and soak tests (mock mode)
+        env:
+          MOCK_MODE: 'true'
+        run: python -m pytest backend/tests -v
+
+  frontend-and-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Install backend test runtime
+        run: pip install -r backend/requirements.txt
+      - name: Run frontend API client contract tests
+        run: node --test tests/api-client.test.mjs
+      - name: Run ESLint
+        run: npm run lint
+      - name: Build Next.js production bundle
+        env:
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:8000/api/v1
+        run: npm run build
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium
+      - name: Run Playwright mock-mode E2E tests
+        env:
+          MOCK_MODE: 'true'
+          PLAYWRIGHT_CHANNEL: chromium
+        run: python e2e/run-e2e.py

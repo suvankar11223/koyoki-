@@ -32,30 +32,24 @@ export default function BackgroundMusic() {
     }
   };
 
-  // Handle route changes - pause on battle page, resume otherwise (if was playing)
+  // Handle route changes - pause audio element when entering battle page
   useEffect(() => {
-    if (isBattlePage) {
-      if (audioRef.current) {
-        audioRef.current.pause();
-        setIsPlaying(false);
-      }
-    } else {
-      // Optional: Resume if it was playing before? 
-      // For now, let's just let the user manually play or rely on the initial autoplay logic if it's a fresh load
-      // But if we want to persist state across navigations, we'd need more complex state management.
-      // Simple behavior: Stop on battle page.
+    if (isBattlePage && audioRef.current) {
+      audioRef.current.pause();
     }
   }, [isBattlePage]);
 
-  // Attempt autoplay on first user interaction (browsers require this)
+  // Keep audio element volume synced
   useEffect(() => {
-    if (isBattlePage) return; // Don't autoplay on battle page
-
     if (audioRef.current) {
       audioRef.current.volume = volume;
     }
+  }, [volume]);
 
-    // Try to autoplay immediately (works if user has interacted before)
+  // Attempt autoplay on first user interaction (browsers require this)
+  useEffect(() => {
+    if (isBattlePage) return;
+
     const attemptAutoplay = () => {
       if (audioRef.current && !hasAttemptedAutoplay.current) {
         hasAttemptedAutoplay.current = true;
@@ -63,21 +57,18 @@ export default function BackgroundMusic() {
           .then(() => setIsPlaying(true))
           .catch(() => {
             // Autoplay blocked - wait for user interaction
-            console.log("Autoplay blocked, waiting for user interaction");
           });
       }
     };
 
     attemptAutoplay();
 
-    // Also try on first click/keypress if autoplay was blocked
     const handleUserInteraction = () => {
-      if (audioRef.current && !isPlaying && !isBattlePage) {
+      if (audioRef.current && audioRef.current.paused && !isBattlePage) {
         audioRef.current.play()
           .then(() => setIsPlaying(true))
-          .catch(e => console.log("Play failed:", e));
+          .catch(() => {});
       }
-      // Remove listeners after first interaction
       document.removeEventListener('click', handleUserInteraction);
       document.removeEventListener('keydown', handleUserInteraction);
     };
@@ -89,7 +80,7 @@ export default function BackgroundMusic() {
       document.removeEventListener('click', handleUserInteraction);
       document.removeEventListener('keydown', handleUserInteraction);
     };
-  }, [isBattlePage]); // Re-run if route changes back from battle page
+  }, [isBattlePage]);
 
   // Don't render anything on battle page
   if (isBattlePage) return null;
