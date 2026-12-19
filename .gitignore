@@ -32,8 +32,19 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+backend/.env*
 !.env.example
-!.env.example
+!backend/.env.example
+
+# test & build artifacts
+e2e-screenshots/
+test-results/
+playwright-report/
+.pytest_cache/
+__pycache__/
+*.pyc
+venv/
+.venv/
 
 # vercel
 .vercel

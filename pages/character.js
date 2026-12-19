@@ -14,9 +14,9 @@ export default function CharacterSelect() {
   const [fighter2Urls, setFighter2Urls] = useState(['']);
   
   const [fighter1Voice, setFighter1Voice] = useState('adam');
-  const [fighter1Model, setFighter1Model] = useState('google/gemini-2.0-flash-001');
+  const [fighter1Model, setFighter1Model] = useState('google/gemini-2.5-flash-lite');
   const [fighter2Voice, setFighter2Voice] = useState('charlie');
-  const [fighter2Model, setFighter2Model] = useState('google/gemini-2.0-flash-001');
+  const [fighter2Model, setFighter2Model] = useState('google/gemini-2.5-flash-lite');
   const [isLoading, setIsLoading] = useState(false);
 
   // Background Selection State
@@ -43,10 +43,36 @@ export default function CharacterSelect() {
 
   // Auto-scroll logs
   const logsEndRef = useRef(null);
+  const isSubmittingRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const abortControllerRef = useRef(null);
+  const dropdownContainerRef = useRef(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     logsEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [loadingSteps]);
+
+  // Close open dropdown on outside click
+  useEffect(() => {
+    const handleOutsideClick = (event) => {
+      if (dropdownContainerRef.current && !dropdownContainerRef.current.contains(event.target)) {
+        setOpenDropdown(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
 
   // Show modal helper
   const showModal = (message) => {
@@ -99,135 +125,92 @@ export default function CharacterSelect() {
     }
   };
 
+  const isSupportedProfileUrl = (url) => {
+    const trimmed = (url || '').trim();
+    return /^(?:https?:\/\/)?(?:www\.|mobile\.|m\.|[a-z]{2,3}\.)?(?:twitter\.com|x\.com|instagram\.com|facebook\.com|linkedin\.com\/in)\/.+/i.test(trimmed);
+  };
+
   const handleSpawn = async () => {
+    if (isSubmittingRef.current) return;
+
     const f1Urls = cleanUrls(fighter1Urls);
     const f2Urls = cleanUrls(fighter2Urls);
-    
+
     if (f1Urls.length === 0 || f2Urls.length === 0) {
       showModal("Please enter at least one URL for each fighter!");
       return;
     }
-    
+
+    const invalidUrl = [...f1Urls, ...f2Urls].find(url => !isSupportedProfileUrl(url));
+    if (invalidUrl) {
+      showModal(`Unsupported profile URL: "${invalidUrl}". Please use Twitter/X, Instagram, Facebook, or LinkedIn (/in/) URLs.`);
+      return;
+    }
+
+    isSubmittingRef.current = true;
     setIsLoading(true);
     setLoadingSteps([]);
     setLoadingProgress(0);
-    
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     // Extract usernames from URLs for display
     const extractUsername = (url) => {
-      const match = url.match(/(?:instagram\.com|facebook\.com|twitter\.com|x\.com|linkedin\.com(?:\/in)?)\/([^/?]+)/);
+      const match = url.match(/(?:instagram\.com|facebook\.com|twitter\.com|x\.com|linkedin\.com(?:\/in)?)\/([^/?#]+)/i);
       return match ? match[1] : url;
     };
-    
-    // Detect platforms and usernames
+
     const allUrls = [...f1Urls, ...f2Urls];
-    const igUrls = allUrls.filter(url => url.includes('instagram.com'));
-    const fbUrls = allUrls.filter(url => url.includes('facebook.com'));
-    const twUrls = allUrls.filter(url => url.includes('twitter.com') || url.includes('x.com'));
-    const liUrls = allUrls.filter(url => url.includes('linkedin.com'));
-    
-    const igUsernames = igUrls.map(extractUsername);
-    const fbUsernames = fbUrls.map(extractUsername);
-    const twUsernames = twUrls.map(extractUsername);
-    const liUsernames = liUrls.map(extractUsername);
-    
-    // Count actors
-    let actorCount = 0;
-    if (igUsernames.length > 0) actorCount += 1;
-    if (fbUsernames.length > 0) actorCount += 2;
-    if (twUsernames.length > 0) actorCount += 1;
-    if (liUsernames.length > 0) actorCount += 1; // LinkedIn uses 1 actor (parallel calls)
-    
+    const igUsernames = allUrls.filter(url => /instagram\.com/i.test(url)).map(extractUsername);
+    const fbUsernames = allUrls.filter(url => /facebook\.com/i.test(url)).map(extractUsername);
+    const twUsernames = allUrls.filter(url => /(twitter|x)\.com/i.test(url)).map(extractUsername);
+    const liUsernames = allUrls.filter(url => /linkedin\.com/i.test(url)).map(extractUsername);
+
+    const progressTimer = setInterval(() => {
+      if (!isMountedRef.current) return;
+      setLoadingProgress(prev => (prev < 85 ? prev + 5 : prev));
+    }, 1200);
+
     try {
-      // Step 1: Routing
-      addLoadingStep('[Batch] Routing URLs to platforms...', 5);
-      await new Promise(r => setTimeout(r, 400));
+      addLoadingStep('[Batch] Routing URLs to platforms...', 10);
+      if (twUsernames.length > 0) addLoadingStep(`[Twitter] Queued: ${twUsernames.join(', ')}`, 18);
+      if (igUsernames.length > 0) addLoadingStep(`[Instagram] Queued: ${igUsernames.join(', ')}`, 22);
+      if (fbUsernames.length > 0) addLoadingStep(`[Facebook] Queued: ${fbUsernames.join(', ')}`, 26);
+      if (liUsernames.length > 0) addLoadingStep(`[LinkedIn] Queued: ${liUsernames.join(', ')}`, 30);
 
-      // Helper to format lists
-      const formatList = (list) => {
-        if (list.length <= 2) return list.join(', ');
-        return `${list.slice(0, 2).join(', ')} +${list.length - 2} more`;
-      };
+      addLoadingStep('[Batch] Scraping profiles and synthesizing AI personas...', 40);
+      const result = await api.createFightersBatch(
+        f1Urls,
+        f2Urls,
+        fighter1Voice,
+        fighter2Voice,
+        { signal: controller.signal }
+      );
 
-      // Step 2: Show detected usernames
-      if (igUsernames.length > 0) {
-        addLoadingStep(`[Batch] Instagram usernames: ${formatList(igUsernames)}`, 10);
-        await new Promise(r => setTimeout(r, 300));
-      }
-      if (fbUsernames.length > 0) {
-        addLoadingStep(`[Batch] Facebook usernames: ${formatList(fbUsernames)}`, 15);
-        await new Promise(r => setTimeout(r, 300));
-      }
-      if (twUsernames.length > 0) {
-        addLoadingStep(`[Batch] Twitter usernames: ${formatList(twUsernames)}`, 15);
-        await new Promise(r => setTimeout(r, 300));
-      }
-      if (liUsernames.length > 0) {
-        addLoadingStep(`[Batch] LinkedIn profiles: ${formatList(liUsernames)}`, 15);
-        await new Promise(r => setTimeout(r, 300));
+      if (!isMountedRef.current) return;
+
+      const { fighter1: f1, fighter2: f2, warnings } = result;
+      if (Array.isArray(warnings) && warnings.length > 0) {
+        addLoadingStep(`[Warning] ${warnings.join(' | ')}`, 88);
       }
 
-      // Step 3: Start batch API call
-      addLoadingStep(`[Batch] Starting ${actorCount} cloud actor${actorCount > 1 ? 's' : ''}...`, 20);
-      const batchPromise = api.createFightersBatch(f1Urls, f2Urls, fighter1Voice, fighter2Voice);
-      await new Promise(r => setTimeout(r, 500));
-      
-      // Step 4: Platform-specific scraping
-      let progress = 25;
-      
-      if (igUsernames.length > 0) {
-        addLoadingStep(`[Instagram] Scraping ${igUsernames.length} profile${igUsernames.length > 1 ? 's' : ''}...`, progress);
-        await new Promise(r => setTimeout(r, 3000));
-        addLoadingStep(`[Instagram] Completed ✓`, progress + 10);
-        progress += 12;
-      }
-      
-      if (fbUsernames.length > 0) {
-        addLoadingStep(`[Facebook] Fetching page info for ${fbUsernames.length} profile${fbUsernames.length > 1 ? 's' : ''}...`, progress);
-        await new Promise(r => setTimeout(r, 2000));
-        addLoadingStep(`[Facebook] Fetching posts...`, progress + 8);
-        await new Promise(r => setTimeout(r, 3000));
-        addLoadingStep(`[Facebook] Completed ✓`, progress + 15);
-        progress += 18;
-      }
-      
-      if (twUsernames.length > 0) {
-        addLoadingStep(`[Twitter] Scraping ${twUsernames.length} profile${twUsernames.length > 1 ? 's' : ''}...`, progress);
-        await new Promise(r => setTimeout(r, 2500));
-        addLoadingStep(`[Twitter] Completed ✓`, progress + 10);
-        progress += 12;
-      }
-
-      if (liUsernames.length > 0) {
-        addLoadingStep(`[LinkedIn] Scraping ${liUsernames.length} profile${liUsernames.length > 1 ? 's' : ''}...`, progress);
-        await new Promise(r => setTimeout(r, 2000));
-        addLoadingStep(`[LinkedIn] Fetching recent posts...`, progress + 5);
-        await new Promise(r => setTimeout(r, 2000));
-        addLoadingStep(`[LinkedIn] Completed ✓`, progress + 10);
-        progress += 12;
-      }
-      
-      // Step 5: AI Profiler
-      addLoadingStep('[AI Profiler] Analyzing both fighter personas...', 75);
-      
-      // Wait for batch result
-      const { fighter1: f1, fighter2: f2 } = await batchPromise;
-
-      // Step 6: Complete
       addLoadingStep('[Batch] Both fighters created successfully!', 95);
-      localStorage.clear();
       localStorage.setItem('fighter1', JSON.stringify({ ...f1, voiceId: fighter1Voice, model: fighter1Model }));
       localStorage.setItem('fighter2', JSON.stringify({ ...f2, voiceId: fighter2Voice, model: fighter2Model }));
       localStorage.setItem('battleBackground', selectedBackground);
-      await new Promise(r => setTimeout(r, 400));
 
       addLoadingStep('Entering arena...', 100);
-      await new Promise(r => setTimeout(r, 500));
-
       router.push('/battle');
     } catch (error) {
+      if (!isMountedRef.current || error?.code === 'ABORTED') return;
       console.error("Failed to spawn fighters:", error);
       setIsLoading(false);
-      showModal("Failed to spawn fighters. Please check the console for details.");
+      showModal(error?.message || "Failed to spawn fighters. Please verify the backend is running and try again.");
+    } finally {
+      clearInterval(progressTimer);
+      isSubmittingRef.current = false;
+      abortControllerRef.current = null;
     }
   };
 
@@ -241,20 +224,46 @@ export default function CharacterSelect() {
     { id: 'mal_female', name: 'Grace (Malaysian Female)' },
   ];
 
-  const models = [
-    // Groq Models (Free, Fast)
-    { id: 'llama-3.1-8b-instant', name: 'Llama 3.1 8B (Groq Free)' },
-    { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B (Groq Free)' },
-    // OpenRouter Free Models
-    { id: 'meta-llama/llama-3.3-70b-instruct:free', name: 'Llama 3.3 70B (OpenRouter Free)' },
-    { id: 'nousresearch/hermes-3-llama-3.1-405b:free', name: 'Hermes 3 405B (Free)' },
-    // Cheap Paid Models
-    { id: 'openai/gpt-4o-mini', name: 'GPT-4o Mini ($)' },
-    { id: 'google/gemini-2.0-flash-001', name: 'Gemini 2.0 Flash ($)' },
-    // Premium Paid Models
-    { id: 'openai/gpt-4o', name: 'GPT-4o ($$$)' },
-    { id: 'anthropic/claude-3.5-sonnet', name: 'Claude 3.5 Sonnet ($$$)' },
+  const DEFAULT_MODELS = [
+    { id: 'google/gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash Lite ($)', available: true },
+    { id: 'openai/gpt-4o-mini', name: 'GPT-4o Mini ($)', available: true },
+    { id: 'openai/gpt-5-mini', name: 'GPT-5 Mini (Reasoning, $$)', available: true },
+    { id: 'openai/gpt-4o', name: 'GPT-4o ($$$)', available: true },
+    { id: 'llama-3.1-8b-instant', name: 'Llama 3.1 8B (Groq Free)', available: true },
+    { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B (Groq Free)', available: true },
   ];
+
+  const [models, setModels] = useState(DEFAULT_MODELS);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.getModels({ signal: controller.signal })
+      .then((data) => {
+        if (!isMountedRef.current || !Array.isArray(data?.models) || data.models.length === 0) return;
+        const mapped = data.models.map((m) => ({
+          id: m.id,
+          name: m.available ? m.display_name : `${m.display_name} [Unavailable]`,
+          available: Boolean(m.available),
+          unavailableReason: m.unavailable_reason || null,
+        }));
+        setModels(mapped);
+        const firstAvailable = mapped.find((m) => m.available);
+        if (firstAvailable) {
+          setFighter1Model((prev) => {
+            const found = mapped.find((m) => m.id === prev);
+            return found && found.available ? prev : firstAvailable.id;
+          });
+          setFighter2Model((prev) => {
+            const found = mapped.find((m) => m.id === prev);
+            return found && found.available ? prev : firstAvailable.id;
+          });
+        }
+      })
+      .catch(() => {
+        // Backend offline or unreachable; keep static fallback list
+      });
+    return () => controller.abort();
+  }, []);
 
   // Custom dropdown component matching retro style
   const RetroDropdown = ({ id, value, onChange, options, color }) => {
@@ -278,23 +287,31 @@ export default function CharacterSelect() {
           <div className={`absolute z-[100] w-full top-full mt-1 bg-black border-2 ${
             color === 'red' ? 'border-red-800/50' : 'border-blue-800/50'
           } max-h-48 overflow-y-auto shadow-xl`}>
-            {options.map(option => (
-              <button
-                key={option.id}
-                type="button"
-                onClick={() => {
-                  onChange(option.id);
-                  setOpenDropdown(null);
-                }}
-                className={`w-full px-3 py-2 text-left text-[10px] ${
-                  color === 'red' 
-                    ? 'text-red-200 hover:bg-red-900/40' 
-                    : 'text-blue-200 hover:bg-blue-900/40'
-                } ${value === option.id ? 'bg-white/10' : ''} transition-colors`}
-              >
-                {option.name}
-              </button>
-            ))}
+            {options.map(option => {
+              const disabled = option.available === false;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  disabled={disabled}
+                  title={option.unavailableReason || ''}
+                  onClick={() => {
+                    if (disabled) return;
+                    onChange(option.id);
+                    setOpenDropdown(null);
+                  }}
+                  className={`w-full px-3 py-2 text-left text-[10px] ${
+                    disabled
+                      ? 'text-gray-600 cursor-not-allowed opacity-60'
+                      : color === 'red'
+                        ? 'text-red-200 hover:bg-red-900/40'
+                        : 'text-blue-200 hover:bg-blue-900/40'
+                  } ${value === option.id ? 'bg-white/10' : ''} transition-colors`}
+                >
+                  {option.name}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -599,14 +616,15 @@ export default function CharacterSelect() {
               </motion.p>
             </motion.div>
 
-            {/* Background Selection Button */}
+            {/* Background Selection & Demo Preset */}
             <motion.div
               initial={{ y: 20, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
               transition={{ duration: 0.3, delay: 0.25 }}
-              className="mb-8 z-20"
+              className="mb-8 z-20 flex flex-wrap items-center justify-center gap-4"
             >
               <button
+                type="button"
                 onClick={() => setIsBackgroundModalOpen(true)}
                 className="group relative flex items-center gap-4 px-6 py-3 bg-black/60 border-2 border-yellow-800/50 hover:border-yellow-500 hover:bg-black/80 transition-all duration-300"
               >
@@ -625,10 +643,24 @@ export default function CharacterSelect() {
                 </div>
                 <ChevronDown className="w-4 h-4 text-gray-500 group-hover:text-yellow-500 transition-colors" />
               </button>
+
+              <button
+                type="button"
+                data-testid="load-demo-fighters"
+                onClick={() => {
+                  setFighter1Urls(['https://twitter.com/elonmusk']);
+                  setFighter2Urls(['https://twitter.com/finkd']);
+                }}
+                className="px-4 py-3 bg-black/60 border-2 border-green-700/60 hover:border-green-400 hover:bg-green-950/40 text-green-300 text-[10px] uppercase tracking-wider transition-all"
+                title="Pre-fill built-in demo profiles (works even without scraper API keys)"
+              >
+                Load Demo Fighters (Elon vs Zuck)
+              </button>
             </motion.div>
 
             {/* Fighter Cards Grid - Animated */}
-            <motion.div 
+            <motion.div
+              ref={dropdownContainerRef}
               initial={{ y: 30, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
               transition={{ duration: 0.4, delay: 0.15 }}
