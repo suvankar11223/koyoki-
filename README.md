@@ -1,5 +1,9 @@
 🎮 Koyak Kombat
 Generative AI Roast-Battle Arcade
+
+- **Live Game (Vercel):** https://koyoki-release.vercel.app
+- **Live API (Render):** https://koyoki.onrender.com
+
 <p align="center"> <img src="public/landingpage.png" width="820"> </p> <p align="center"> <img src="https://img.shields.io/badge/Status-Alpha-orange?style=flat-square"> <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square"> </p>
 ✨ Overview
 
